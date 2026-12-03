@@ -18,7 +18,7 @@ The HTTP integration test checks signup, sign-in, password-backed sessions, filt
 
 ## Returning students
 
-Open My profile to add a project directly or upload another résumé or project file. Select the AI suggestions to keep, save the draft, and preview the public layout. Publish changes updates the existing public URL.
+My profile starts with an optional résumé PDF. Review proposed changes inline, then edit the extracted fields. Add a separate project entry for each piece of work. Each entry accepts multiple web links, a description, pasted README text, or a file. Markdown and plain text load locally, while PDFs use NVIDIA extraction. Preview alongside the editor, save a private draft, and publish to the existing public URL. Raw PDFs are discarded.
 
 ## Architecture
 

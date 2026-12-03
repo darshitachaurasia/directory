@@ -52,6 +52,7 @@ export function profile(p, options) {
   ${options.preview ? '' : '<button type="button" class="outline" data-share>Copy profile link</button>'}</section>
   ${section('About', p.headline)}${p.skills ? `<section class="detail"><h2>Skills</h2>${tagList(tags(p.skills))}</section>` : ''}
   ${section('Research',p.research)}${section('Projects',p.projects)}
+  ${p.portfolio?.length ? `<section class="detail"><h2>Project portfolio</h2>${p.portfolio.map(project => `<article class="project-entry"><h3>${esc(project.title || 'Project')}</h3><p>${esc(project.description)}</p>${project.urls.split('\n').filter(Boolean).map(url => `<a href="${esc(url)}" rel="ugc noreferrer">${esc(url)}</a>`).join(' ')}</article>`).join('')}</section>` : ''}
   ${links.length ? `<section class="detail"><h2>Links</h2><ul>${links.map(link => `<li><a rel="ugc noreferrer" href="${esc(link)}">${esc(link)}</a></li>`).join('')}</ul></section>` : ''}</div>`, options);
 }
 
@@ -75,42 +76,40 @@ export function reviewAdditions(proposed, revision) {
   <div class="actions"><button>Add selected details</button><a href="/studio">Discard suggestions</a></div></form></section></div>`, {privatePage:true,signedIn:true});
 }
 
-export function sourceForm(mode) {
-  const manual = mode === 'add-project';
-  const resume = mode === 'import-resume';
-  const title = resume ? 'Import a résumé' : 'Add a project';
-  const switcher = resume ? '' : `<nav class="source-switch" aria-label="Project entry method">
-    <a href="/studio/add-project" ${manual ? 'aria-current="page"' : ''}>Write description</a>
-    <a href="/studio/import-project" ${manual ? '' : 'aria-current="page"'}>Use AI import</a></nav>`;
-  const form = manual ? `<form action="/add-project" method="post">
-    <label>Project description<textarea required name="projects" maxlength="3000" placeholder="What did you build, and what was your contribution?"></textarea></label>
-    <label>Project link (optional)<input type="url" name="link" placeholder="https://"></label>
-    <button>Save project to draft</button></form>` : `<form action="/generate" method="post" enctype="multipart/form-data" data-generate>
-    <label class="upload-field">${resume ? 'Résumé PDF' : 'Project file'}<input type="file" name="${resume ? 'resume' : 'project'}" accept="${resume ? '.pdf,application/pdf' : '.pdf,.txt,.md'}" ${resume ? 'required' : ''}>
-    <small>${resume ? 'Text-based PDF' : 'PDF, TXT or Markdown'} · Up to 4 MB</small></label>
-    ${resume ? '' : '<label>Or paste project notes or links<textarea name="notes" maxlength="15000"></textarea></label>'}
-    <p>Selected material is sent to NVIDIA for extraction. You choose which details to add to your draft.</p>
-    <button>Review suggestions</button></form>`;
-  return page(title, `<div class="wrap source-page"><a href="/studio">Back to my profile</a>
-    <section class="detail"><h1>${title}</h1>${switcher}${form}</section></div>`, {privatePage:true,signedIn:true});
+function projectRow(project = {}) {
+  return `<details class="project-entry" data-project ${project.title || project.description || project.urls ? '' : 'open'}>
+  <summary>${esc(project.title || project.description?.split('\n')[0]?.slice(0,75) || project.urls?.split('\n')[0] || 'New project')}</summary>
+  <label>Project name<input name="projectTitle" maxlength="140" value="${esc(project.title)}"></label>
+  <label>Project links <small>Repository, demo or paper · one per line</small><textarea rows="2" name="projectUrls">${esc(project.urls)}</textarea></label>
+  <label>Description or README<textarea name="projectDescription" maxlength="15000" placeholder="Paste your README or describe what you built.">${esc(project.description)}</textarea></label>
+  <label>Import project file<input type="file" data-project-file accept=".md,.txt,.pdf"></label>
+  <small>Markdown and text load directly. PDFs use NVIDIA to suggest a description.</small>
+  <button type="button" data-remove class="outline">Remove project</button></details>`;
 }
 
-export function studio(user, draft, notice) {
+export function studio(user, draft, notice, revision = '') {
   const published = user.published ? JSON.stringify(clean(JSON.parse(user.published))) : '';
   const unchanged = published === JSON.stringify(publicSnapshot(draft, user.hide_school));
   return page('My profile', `<div class="wrap narrow studio"><div class="listing"><div><h1>My profile</h1><p>${user.published ? (unchanged ? 'Published · Your public profile is up to date.' : 'Published · You have unpublished changes.') : 'Private draft · Only you can see your profile.'}</p></div>
   <form action="/logout" method="post"><button class="outline">Sign out</button></form></div>
   ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}
-  <nav class="source-actions" aria-label="Add to your profile">
-  <a href="/studio/add-project"><strong>Add a project</strong><span>Describe your work or import a project file.</span></a>
-  <a href="/studio/import-resume"><strong>Import a résumé</strong><span>Review details extracted from a PDF.</span></a></nav>
-  <section class="detail"><h2>Directory consent</h2>
-  <form action="/consent" method="post" class="consent"><label><input type="checkbox" name="consent" ${user.consent ? 'checked' : ''}> Show my profile in the Buildemics public directory.</label><button class="outline">Update consent</button></form>
-  ${user.published ? `<p><a href="/students/${esc(user.slug)}">Open public profile</a></p>` : ''}</section>
-  <section class="detail" id="edit"><h2>Edit profile</h2>
+  <section class="detail" id="resume"><h2>Résumé</h2>
+  <p>Start with a résumé or enter your details below. You can replace the PDF and review changes here.</p>
+  <form action="/generate" method="post" enctype="multipart/form-data" data-resume>
+  <label>Résumé PDF<input type="file" name="resume" accept=".pdf,application/pdf" required></label>
+  <small>NVIDIA extracts suggestions from your PDF. Only the profile details you choose are saved.</small>
+  <button>Read résumé</button></form><div data-review></div></section>
+  <section class="detail" id="edit"><h2>Résumé details</h2>
   <form action="/profile" method="post" class="editor" data-published="${esc(published)}">
-  ${Object.entries(fields).map(([key,max]) => `<label${max >= 1200 ? ' class="full"' : ''}>${labels[key]}${max >= 1200 ? `<textarea name="${key}" maxlength="${max}">${esc(draft[key])}</textarea>` : `<input name="${key}" maxlength="${max}" value="${esc(draft[key])}">`}</label>`).join('')}
+  <input type="hidden" name="revision" value="${esc(revision)}">
+  ${Object.entries(fields).filter(([key]) => key !== 'projects' || draft.projects).map(([key,max]) => `<label${max >= 1200 ? ' class="full"' : ''}>${key === 'projects' ? 'Previously saved project notes' : key === 'links' ? 'Profile links (one per line)' : labels[key]}${max >= 1200 ? `<textarea name="${key}" maxlength="${max}">${esc(draft[key])}</textarea>` : `<input name="${key}" maxlength="${max}" value="${esc(draft[key])}">`}</label>`).join('')}
+  <section class="full" id="projects"><h2>Projects</h2><p>Add a link, import a README, or write a description for each project.</p>
+  <div data-projects>${draft.portfolio.map(projectRow).join('')}</div>
+  <template id="project-template">${projectRow()}</template><button type="button" class="outline" data-add>Add project</button>
+  <p role="status" data-feedback></p></section>
   <label class="full"><span><input type="checkbox" name="hideSchool" ${user.hide_school ? 'checked' : ''}> Hide my school on the public profile</span></label>
   <div class="actions full"><button name="action" value="save" class="outline">Save draft</button><button class="outline" name="action" value="preview">Preview profile</button><button name="action" value="publish"${unchanged ? ' disabled' : ''}>${user.published ? 'Publish changes' : 'Publish profile'}</button>${user.published ? '<button name="action" value="unpublish" class="outline">Unpublish</button>' : ''}</div>
-  </form></section></div>`, {privatePage:true,signedIn:true});
+  </form><div data-preview></div></section>  <section class="detail"><h2>Directory consent</h2>
+  <form action="/consent" method="post" class="consent"><label><input type="checkbox" name="consent" ${user.consent ? 'checked' : ''}> Show my profile in the Buildemics public directory.</label><button class="outline">Update consent</button></form>
+  ${user.published ? `<p><a href="/students/${esc(user.slug)}">Open public profile</a></p>` : ''}</section></div>`, {privatePage:true,signedIn:true});
 }

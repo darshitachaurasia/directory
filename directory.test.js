@@ -52,15 +52,10 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   await post('/logout', {});
   await post('/login', account);
   const studio = await (await get('/studio', true)).text();
-  assert.doesNotMatch(studio, /type="file"/);
-  for (const [mode, field] of [['add-project','projects'],['import-project','project'],['import-resume','resume']]) {
-    const route = '/studio/' + mode;
-    assert.match(studio + (await (await get('/studio/add-project', true)).text()), new RegExp(route));
-    assert.equal((await get(route)).headers.get('location'), '/login');
-    const html = await (await get(route, true)).text();
-    assert.match(html, new RegExp('name="' + field + '"'));
-    assert.equal((html.match(/type="file"/g) || []).length, mode === 'add-project' ? 0 : 1);
-  }
+  assert.ok(studio.indexOf('id="resume"') < studio.indexOf('id="projects"'));
+  assert.match(studio, /data-project-file/);
+  assert.match(studio, /data-add/);
+  assert.equal((await get('/studio/import-resume', true)).headers.get('location'), '/studio#resume');
   const upload = new FormData();
   upload.set('notes', 'Built a fictional water monitoring dashboard.');
   assert.match(await post('/generate', upload), /AI%20generation%20needs/);
@@ -93,6 +88,17 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   assert.doesNotMatch(preview, /Private School|Copy profile link/);
   assert.doesNotMatch(await (await get(route)).text(), /Built a second sensor/);
   assert.equal((await get('/preview')).headers.get('location'), '/login');
+  const many = new URLSearchParams({...draft, action:'publish'});
+  for (let i = 0; i < 35; i++) {
+    many.append('projectTitle', 'Sensor ' + i);
+    many.append('projectDescription', 'A'.repeat(125));
+    many.append('projectUrls', 'https://example.org/demo/' + i);
+  }
+  await post('/profile', many);
+  const portfolio = await (await get(route)).text();
+  assert.match(portfolio, /Sensor 34/);
+  assert.match(portfolio, /href="https:\/\/example.org\/demo\/34"/);
+  assert.match(await (await get('/?q=Sensor+34')).text(), /Test Student/);
   await post('/consent', {});
   assert.equal((await studioHtml()).match(publishButton)[1], '');
   assert.equal((await get(route)).status, 404);

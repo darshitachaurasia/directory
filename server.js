@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { clean, publicSnapshot, seeds, additions, appendSelected } from './profiles.js';
+import { clean, publicSnapshot, seeds, editorDraft, validUrls, additions, appendSelected } from './profiles.js';
 import { generateProfile } from './ai.js';
-import { auth, directory, esc, page, profile, studio, sourceForm, reviewAdditions } from './views.js';
+import { auth, directory, esc, page, profile, studio, reviewAdditions } from './views.js';
 
 const scryptAsync = promisify(scrypt);
 const hash = token => createHash('sha256').update(token).digest('hex');
@@ -64,7 +64,7 @@ function publicProfiles() {
 }
 
 async function readForm(req, multipart) {
-  const limit = multipart ? 9 * 1024 * 1024 : 64 * 1024;
+  const limit = multipart ? 9 * 1024 * 1024 : 8 * 1024 * 1024;
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({destroyOnReturn:false})) {
@@ -103,10 +103,10 @@ async function handle(req, res) {
     if (Object.hasOwn(assets, path)) return send(res, assets[path][1], assets[path][0]);
     if (path === '/login' || path === '/signup') return user ? redirect(res, '/studio') : send(res, auth(path === '/signup'));
     if (path === '/studio') return user
-      ? send(res, studio(user, clean(JSON.parse(user.draft)), url.searchParams.get('notice')?.slice(0, 300)))
+      ? send(res, studio(user, clean(JSON.parse(user.draft)), url.searchParams.get('notice')?.slice(0, 300), hash(user.draft)))
       : redirect(res, '/login');
     if (['/studio/add-project','/studio/import-project','/studio/import-resume'].includes(path)) {
-      return user ? send(res, sourceForm(path.split('/').pop())) : redirect(res, '/login');
+      return user ? redirect(res, path.endsWith('resume') ? '/studio#resume' : '/studio#projects') : redirect(res, '/login');
     }
     if (path === '/preview') {
       if (!user) return redirect(res, '/login');
@@ -125,7 +125,7 @@ async function handle(req, res) {
       const filters = Object.fromEntries(['q','subject','grade','skill'].map(key => [key,(url.searchParams.get(key) || '').slice(0, 160).trim()]));
       const words = filters.q.toLowerCase().split(/\s+/).filter(Boolean);
       const selected = profiles.filter(p => {
-        const haystack = [p.name,p.subject,p.headline,p.skills,p.research,p.projects,p.school].join(' ').toLowerCase();
+        const haystack = [p.name,p.subject,p.headline,p.skills,p.research,p.projects,...(p.portfolio || []).flatMap(x => [x.title,x.description,x.urls]),p.school].join(' ').toLowerCase();
         return (!filters.subject || p.subject === filters.subject) && (!filters.grade || p.grade === filters.grade) &&
           (!filters.skill || p.skills.split(',').some(skill => skill.trim() === filters.skill)) && words.every(word => haystack.includes(word));
       });
@@ -187,16 +187,19 @@ async function handle(req, res) {
     return redirect(res, '/');
   }
   if (path === '/generate') {
+    const inline = req.headers.accept === 'application/json';
     try {
       const form = await readForm(req, true);
       const now = Date.now();
       const claimed = run('UPDATE users SET last_generation=? WHERE id=? AND last_generation < ?', now, user.id, now - 30000);
-      if (!claimed.changes) return studioRedirect(res, 'Wait 30 seconds between generation requests.');
+      if (!claimed.changes) throw new Error('Wait 30 seconds between generation requests.');
       const incoming = await generateProfile(form);
+      if (inline) return send(res, JSON.stringify(incoming), 'application/json');
       const proposed = additions(clean(JSON.parse(user.draft)), incoming);
       if (!Object.keys(proposed).length) return studioRedirect(res, 'No new details found. You can edit your draft below.');
       return send(res, reviewAdditions(proposed, hash(user.draft)));
     } catch (error) {
+      if (inline) return send(res, JSON.stringify({error:error.message}), 'application/json', 400);
       return studioRedirect(res, error instanceof SyntaxError ? 'Could not generate a valid draft. Try again or edit manually.' : error.message);
     }
   }
@@ -230,9 +233,18 @@ async function handle(req, res) {
       run('UPDATE users SET published=NULL WHERE id=?', user.id);
       return studioRedirect(res, 'Profile unpublished.');
     }
-    const draft = clean(Object.fromEntries(form));
+    const current = one('SELECT draft FROM users WHERE id=?', user.id);
+    if (form.has('revision') && form.get('revision') !== hash(current.draft))
+      return studioRedirect(res, 'Your draft changed in another tab. Review it before saving.');
+    if (form.getAll('projectUrls').some(value => value.trim().split(/\s+/).some(link => link && !validUrls(link))))
+      return studioRedirect(res, 'Use complete https or http project links.');
+    const draft = editorDraft(form);
+    if (!form.has('revision') && !form.has('projectTitle')) draft.portfolio = clean(JSON.parse(current.draft)).portfolio;
     const hideSchool = +(form.get('hideSchool') === 'on');
     const published = publicSnapshot(draft, hideSchool);
+    if (action === 'preview-inline') {
+      return send(res, profile({...published, name:published.name || 'Your name', featured:user.featured}, {privatePage:true, signedIn:true, preview:true}));
+    }
     if (action === 'publish') {
       const result = draft.name && run('UPDATE users SET draft=?, hide_school=?, published=? WHERE id=? AND consent=1',
         JSON.stringify(draft), hideSchool, JSON.stringify(published), user.id);

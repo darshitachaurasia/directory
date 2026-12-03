@@ -88,3 +88,11 @@ input[type=checkbox]{accent-color:var(--spark);width:1.1rem;height:1.1rem;vertic
 .upload-field input[type=file]{background:transparent;border:0;padding:.5rem 0}
 .upload-field input::file-selector-button{background:white;color:var(--deep);border:1px solid #c4addf;padding:.65rem .9rem;border-radius:8px;font:inherit;cursor:pointer;margin-right:.6rem}
 @media(max-width:560px){.source-actions{grid-template-columns:1fr}.source-page{margin:1.5rem auto}}
+.project-entry{padding:1rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.project-entry summary{font-weight:700;color:var(--deep);cursor:pointer;padding:.4rem 0}
+.project-entry label,[data-review] label{margin:.8rem 0}
+.project-entry textarea[rows]{min-height:3.5rem}
+.project-entry small{font-weight:400;color:var(--muted)}
+.project-entry button{display:block;margin:.8rem 0}
+[data-review]:not(:empty),[data-preview]:not(:empty){margin-top:1rem;padding:1rem;background:var(--lavender);border-radius:12px}
+[data-review] textarea{min-height:3.5rem}

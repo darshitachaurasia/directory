@@ -11,6 +11,11 @@ export function clean(data) {
     try { return ['http:', 'https:'].includes(new URL(value).protocol); }
     catch { return false; }
   }).join('\n');
+  result.portfolio = (Array.isArray(data?.portfolio) ? data.portfolio : []).map(project => ({
+    title: String(project.title || '').trim().slice(0, 140),
+    description: String(project.description || '').trim().slice(0, 15000),
+    urls: validUrls(project.urls || '')
+  })).filter(p => p.title || p.description || p.urls);
   return result;
 }
 
@@ -71,4 +76,18 @@ export const seeds = [
   slug: name.toLowerCase().replaceAll(' ', '-'), featured: index < 3, sample: true
 }));
 
+export function validUrls(value) {
+  return [...new Set(String(value).split(/\s+/).filter(link => {
+    try { return ['https:', 'http:'].includes(new URL(link).protocol); }
+    catch { return false; }
+  }))].join('\n');
+}
 
+export function editorDraft(form) {
+  const descriptions = form.getAll('projectDescription');
+  const links = form.getAll('projectUrls');
+  const portfolio = form.getAll('projectTitle').map((title, i) => ({
+    title, description: descriptions[i], urls: links[i]
+  }));
+  return clean({...Object.fromEntries(form), portfolio});
+}
