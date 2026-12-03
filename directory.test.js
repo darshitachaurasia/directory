@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {clean, additions, appendSelected} from './profiles.js';
 
 test('signup, private draft, publish, index and withdraw consent', async t => {
   const socket = createServer().listen(0, '127.0.0.1');
@@ -75,6 +76,13 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   assert.equal((await studioHtml()).match(publishButton)[1], '');
   assert.doesNotMatch(await (await get(route)).text(), /Unpublished edit/);
   assert.match(await (await get('/llms.txt')).text(), new RegExp(slug));
+  await post('/add-project', {projects:'Built a second sensor', link:'https://example.org/sensor'});
+  const preview = await (await get('/preview', true)).text();
+  assert.match(preview, /Built a second sensor/);
+  assert.match(preview, /Unpublished edit/);
+  assert.doesNotMatch(preview, /Private School|Copy profile link/);
+  assert.doesNotMatch(await (await get(route)).text(), /Built a second sensor/);
+  assert.equal((await get('/preview')).headers.get('location'), '/login');
   await post('/consent', {});
   assert.equal((await studioHtml()).match(publishButton)[1], '');
   assert.equal((await get(route)).status, 404);
@@ -82,3 +90,18 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   assert.doesNotMatch(await (await get('/llms.txt')).text(), new RegExp(slug));
 });
 
+
+
+test('repeat imports preserve existing work and apply only selected additions', () => {
+  const original = clean({name:'Edited name', projects:'First project', skills:'Python'});
+  const next = clean({name:'Imported name', projects:'Second project', skills:'python, SQL', school:'School'});
+  const proposed = additions(original, next);
+  assert.equal(proposed.name, undefined);
+  assert.equal(proposed.skills, 'SQL');
+  const merged = appendSelected(original, proposed, ['projects','skills']);
+  assert.equal(merged.name, 'Edited name');
+  assert.equal(merged.projects, 'First project\n\nSecond project');
+  assert.equal(merged.skills, 'Python, SQL');
+  assert.equal(merged.school, '');
+  assert.deepEqual(additions(merged, next), {school:'School'});
+});

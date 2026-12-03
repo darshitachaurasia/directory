@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { clean, publicSnapshot, seeds } from './profiles.js';
+import { clean, publicSnapshot, seeds, additions, appendSelected } from './profiles.js';
 import { generateProfile } from './ai.js';
-import { auth, directory, esc, page, profile, studio } from './views.js';
+import { auth, directory, esc, page, profile, studio, reviewAdditions } from './views.js';
 
 const scryptAsync = promisify(scrypt);
 const hash = token => createHash('sha256').update(token).digest('hex');
@@ -105,6 +105,11 @@ async function handle(req, res) {
     if (path === '/studio') return user
       ? send(res, studio(user, clean(JSON.parse(user.draft)), url.searchParams.get('notice')?.slice(0, 300)))
       : redirect(res, '/login');
+    if (path === '/preview') {
+      if (!user) return redirect(res, '/login');
+      const draft = publicSnapshot(JSON.parse(user.draft), user.hide_school);
+      return send(res, profile({...draft, name:draft.name || 'Your name', featured:user.featured}, {privatePage:true, signedIn:true, preview:true}));
+    }
     if (path === '/robots.txt') return send(res, 'User-agent: *\nAllow: /\nDisallow: /studio\nSitemap: ' + origin + '/sitemap.xml\n', 'text/plain');
     const profiles = publicProfiles();
     const absolute = slug => origin + '/students/' + slug;
@@ -184,11 +189,30 @@ async function handle(req, res) {
       const now = Date.now();
       const claimed = run('UPDATE users SET last_generation=? WHERE id=? AND last_generation < ?', now, user.id, now - 30000);
       if (!claimed.changes) return studioRedirect(res, 'Wait 30 seconds between generation requests.');
-      const draft = await generateProfile(form);
-      const saved = run('UPDATE users SET draft=? WHERE id=? AND draft=? AND last_generation=?', JSON.stringify(draft), user.id, user.draft, now);
-      return studioRedirect(res, saved.changes ? 'Draft generated. Review every field, then publish when ready.' : 'Your draft changed during generation. Your latest edits were kept.');
+      const incoming = await generateProfile(form);
+      const proposed = additions(clean(JSON.parse(user.draft)), incoming);
+      if (!Object.keys(proposed).length) return studioRedirect(res, 'No new details found. You can edit your draft below.');
+      return send(res, reviewAdditions(proposed, hash(user.draft)));
     } catch (error) {
       return studioRedirect(res, error instanceof SyntaxError ? 'Could not generate a valid draft. Try again or edit manually.' : error.message);
+    }
+  }
+  if (path === '/add-project' || path === '/apply') {
+    const form = await readForm(req);
+    const current = clean(JSON.parse(user.draft));
+    const manual = path === '/add-project';
+    if (!manual && form.get('revision') !== hash(user.draft)) return studioRedirect(res, 'Your draft changed. Review the latest version before importing again.');
+    const incoming = manual ? {projects:String(form.get('projects') || '').trim(), links:String(form.get('link') || '').trim()} : Object.fromEntries(form);
+    if (manual && !incoming.projects) return studioRedirect(res, 'Enter a project description first.');
+    if (manual && incoming.links && !clean(incoming).links) return studioRedirect(res, 'Use an http or https project URL.');
+    const proposed = additions(current, incoming);
+    try {
+      const draft = appendSelected(current, proposed, manual ? ['projects','links'] : form.getAll('include'));
+      if (JSON.stringify(draft) === JSON.stringify(current)) return studioRedirect(res, 'No new details were added.');
+      const saved = run('UPDATE users SET draft=? WHERE id=? AND draft=?', JSON.stringify(draft), user.id, user.draft);
+      return studioRedirect(res, saved.changes ? 'Added to your private draft. Preview it before publishing.' : 'Your draft changed. Try again.');
+    } catch (error) {
+      return studioRedirect(res, error.message);
     }
   }
   if (path === '/consent') {
@@ -214,6 +238,7 @@ async function handle(req, res) {
       return studioRedirect(res, 'Draft saved. Add a display name and enable directory consent before publishing.');
     }
     run('UPDATE users SET draft=?, hide_school=? WHERE id=?', JSON.stringify(draft), hideSchool, user.id);
+    if (action === 'preview') return redirect(res, '/preview');
     return studioRedirect(res, 'Draft saved.');
   }
   return send(res, 'Page unavailable', 'text/plain', 404);
@@ -225,4 +250,5 @@ const server = createServer((req, res) => handle(req, res).catch(error => {
   else res.end();
 }));
 server.listen(port, process.env.HOST || '0.0.0.0', () => console.log('Listening on ' + origin));
+
 

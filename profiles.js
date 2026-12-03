@@ -18,6 +18,44 @@ export function publicSnapshot(draft, hideSchool) {
   return {...clean(draft), ...(hideSchool ? {school: ''} : {})};
 }
 
+// Existing biographical fields stay under the student's control.
+export function additions(current, incoming) {
+  const proposed = {};
+  for (const key of Object.keys(fields)) {
+    const old = current[key] || '';
+    const value = incoming[key]?.trim();
+    if (!value) continue;
+    if (!old) {
+      proposed[key] = value;
+      continue;
+    }
+    if (!['projects', 'research', 'skills', 'links'].includes(key)) continue;
+    const separator = key === 'skills' ? ',' : '\n';
+    const normalize = item => key === 'links' ? item.trim() : item.trim().toLowerCase();
+    const seen = new Set(old.split(separator).map(normalize));
+    const extra = value.split(separator).map(item => item.trim()).filter(item => {
+      const normalized = normalize(item);
+      if (!normalized || seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    });
+    if (extra.length) proposed[key] = extra.join(key === 'skills' ? ', ' : '\n');
+  }
+  return proposed;
+}
+
+export function appendSelected(current, proposed, keys) {
+  const merged = {...current};
+  for (const key of Object.keys(fields)) {
+    if (!keys.includes(key) || !proposed[key]) continue;
+    const separator = key === 'skills' ? ', ' : key === 'links' ? '\n' : '\n\n';
+    const value = [current[key], proposed[key]].filter(Boolean).join(separator);
+    if (value.length > fields[key]) throw new Error('The ' + key + ' field is full. Shorten it before adding more.');
+    merged[key] = value;
+  }
+  return clean(merged);
+}
+
 export const seeds = [
   ['Aanya Rao', 'Environmental Science', '11', 'Locating urban heat islands', 'GIS, Python, Data visualization', 'Mapped summer surface temperatures and compared them with neighbourhood tree cover.'],
   ['Ishaan Mehta', 'Robotics', '12', 'A low-cost tactile sensor', 'Arduino, CAD, Prototyping', 'Compared conductive materials for a pressure-sensitive gripper prototype.'],
@@ -32,4 +70,5 @@ export const seeds = [
   ...clean({ name, subject, grade, headline, skills, projects }),
   slug: name.toLowerCase().replaceAll(' ', '-'), featured: index < 3, sample: true
 }));
+
 

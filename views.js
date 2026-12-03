@@ -46,10 +46,10 @@ export function directory(all, selected, filters, options) {
 export function profile(p, options) {
   const section = (name, value) => value ? `<section class="detail"><h2>${name}</h2><p>${esc(value)}</p></section>` : '';
   const links = p.links.split('\n').filter(Boolean);
-  return page(p.name, `<div class="wrap narrow profile"><a href="/">Back to directory</a>
+  return page(p.name, `<div class="wrap narrow profile">${options.preview ? '<p class="notice">Private preview · Only you can see this draft.</p><a href="/studio#edit">Back to editor</a>' : '<a href="/">Back to directory</a>'}
   <section class="profile-title"><span class="avatar">${esc(initials(p.name))}</span><div>${badge(p)}${p.sample ? '<p class="category">Fictional sample profile</p>' : ''}
   <h1>${esc(p.name)}</h1><p>${esc([p.subject, p.grade && 'Grade ' + p.grade, p.school].filter(Boolean).join(' · '))}</p></div>
-  <button type="button" class="outline" data-share>Copy profile link</button></section>
+  ${options.preview ? '' : '<button type="button" class="outline" data-share>Copy profile link</button>'}</section>
   ${section('About', p.headline)}${p.skills ? `<section class="detail"><h2>Skills</h2>${tagList(tags(p.skills))}</section>` : ''}
   ${section('Research',p.research)}${section('Projects',p.projects)}
   ${links.length ? `<section class="detail"><h2>Links</h2><ul>${links.map(link => `<li><a rel="ugc noreferrer" href="${esc(link)}">${esc(link)}</a></li>`).join('')}</ul></section>` : ''}</div>`, options);
@@ -65,27 +65,43 @@ export function auth(signup, error) {
   <p>${signup ? 'Already registered? <a href="/login">Sign in</a>' : 'New to the directory? <a href="/signup">Create an account</a>'}</p></div>`, {privatePage:true});
 }
 
+const labels = {name:'Display name', school:'School', grade:'Grade', headline:'Headline', subject:'Subject', skills:'Skills (comma-separated)', research:'Research', projects:'Projects', links:'Project URLs (one per line)'};
+
+export function reviewAdditions(proposed, revision) {
+  return page('Review additions', `<div class="wrap narrow studio"><section class="detail"><h1>Review additions</h1>
+  <p>Select the details to add to your private draft. Your existing work stays in place.</p>
+  <form method="post" action="/apply"><input type="hidden" name="revision" value="${esc(revision)}">
+  ${Object.entries(proposed).map(([key,value]) => `<label class="proposal"><span><input type="checkbox" name="include" value="${esc(key)}" checked> ${labels[key]}</span><textarea name="${esc(key)}" maxlength="${fields[key]}">${esc(value)}</textarea></label>`).join('')}
+  <div class="actions"><button>Add selected details</button><a href="/studio">Discard suggestions</a></div></form></section></div>`, {privatePage:true,signedIn:true});
+}
+
 export function studio(user, draft, notice) {
   const published = user.published ? JSON.stringify(clean(JSON.parse(user.published))) : '';
   const unchanged = published === JSON.stringify(publicSnapshot(draft, user.hide_school));
-  const labels = {name:'Display name', school:'School', grade:'Grade', headline:'Headline', subject:'Subject', skills:'Skills (comma-separated)', research:'Research', projects:'Projects', links:'Project URLs (one per line)'};
-  return page('My profile', `<div class="wrap narrow studio"><div class="listing"><div><h1>My profile</h1><p>${user.published ? 'Your profile is public.' : 'Your profile is private.'}</p></div>
+  return page('My profile', `<div class="wrap narrow studio"><div class="listing"><div><h1>My profile</h1><p>${user.published ? (unchanged ? 'Published · Your public profile is up to date.' : 'Published · You have unpublished changes.') : 'Private draft · Only you can see your profile.'}</p></div>
   <form action="/logout" method="post"><button class="outline">Sign out</button></form></div>
   ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}
   <section class="detail"><h2>Directory consent</h2>
   <form action="/consent" method="post" class="consent"><label><input type="checkbox" name="consent" ${user.consent ? 'checked' : ''}> Show my profile in the Buildemics public directory.</label><button class="outline">Update consent</button></form>
   ${user.published ? `<p><a href="/students/${esc(user.slug)}">Open public profile</a></p>` : ''}</section>
-  <section class="detail"><h2>Generate a draft</h2><p>Files and notes are sent to the AI provider when you generate a draft. Review what you upload and remove contact or other private details.</p>
+  <section class="detail"><h2>Add to your profile</h2><p>Return here whenever you finish a project or update your résumé.</p>
+  <details><summary>Add project</summary><form action="/add-project" method="post">
+  <label>Project description<textarea name="projects" maxlength="3000" required placeholder="What did you build, and what was your contribution?"></textarea></label>
+  <label>Project link (optional)<input name="link" type="url" placeholder="https://"></label>
+  <button>Add to private draft</button></form></details>
+  <details><summary>Upload résumé or project file</summary>
+  <p>AI suggests additions for you to review. Files and notes are sent to NVIDIA. Remove private contact details before uploading.</p>
   <form action="/generate" method="post" enctype="multipart/form-data" data-generate>
-  <label>Resume PDF<input type="file" name="resume" accept=".pdf,application/pdf"></label>
+  <label>Résumé PDF<input type="file" name="resume" accept=".pdf,application/pdf"></label>
   <label>Project file (PDF, TXT or MD)<input type="file" name="project" accept=".pdf,.txt,.md"></label>
-  <label>Project descriptions or links<textarea name="notes" maxlength="15000"></textarea></label>
-  <button>Generate draft</button></form></section>
-  <section class="detail"><h2>Review and edit</h2>
+  <label>Project notes or links<textarea name="notes" maxlength="15000"></textarea></label>
+  <button>Find suggested additions</button></form></details></section>
+  <section class="detail" id="edit"><h2>Edit profile</h2>
   <form action="/profile" method="post" class="editor" data-published="${esc(published)}">
   ${Object.entries(fields).map(([key,max]) => `<label${max >= 1200 ? ' class="full"' : ''}>${labels[key]}${max >= 1200 ? `<textarea name="${key}" maxlength="${max}">${esc(draft[key])}</textarea>` : `<input name="${key}" maxlength="${max}" value="${esc(draft[key])}">`}</label>`).join('')}
   <label class="full"><span><input type="checkbox" name="hideSchool" ${user.hide_school ? 'checked' : ''}> Hide my school on the public profile</span></label>
-  <div class="actions full"><button name="action" value="save" class="outline">Save private draft</button><button name="action" value="publish"${unchanged ? ' disabled' : ''}>Publish profile</button>${user.published ? '<button name="action" value="unpublish" class="outline">Unpublish</button>' : ''}</div>
+  <div class="actions full"><button name="action" value="save" class="outline">Save draft</button><button class="outline" name="action" value="preview">Preview profile</button><button name="action" value="publish"${unchanged ? ' disabled' : ''}>${user.published ? 'Publish changes' : 'Publish profile'}</button>${user.published ? '<button name="action" value="unpublish" class="outline">Unpublish</button>' : ''}</div>
   </form></section></div>`, {privatePage:true,signedIn:true});
 }
+
 

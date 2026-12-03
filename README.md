@@ -16,10 +16,14 @@ Open http://localhost:3000. Set `NVIDIA_API_KEY` in the server environment or th
 
 The HTTP integration test checks signup, sign-in, password-backed sessions, filters, consent before publishing, school visibility, draft isolation, server-rendered structured data and removal from the sitemap and llms.txt after consent withdrawal. To also run the live NVIDIA test with a fictional PDF, set `TEST_NVIDIA_LIVE=1` and `NVIDIA_API_KEY` before running `npm test`.
 
+## Returning students
+
+Open My profile to add a project directly or upload another résumé or project file. Select the AI suggestions to keep, save the draft, and preview the public layout. Publish changes updates the existing public URL.
+
 ## Architecture
 
 - `server.js` implements HTTP routing, scrypt password hashing, opaque sessions and SQLite persistence. Private drafts and published snapshots are stored separately. Withdrawing consent clears the published snapshot immediately.
-- `ai.js` accepts a PDF resume and optional PDF, plain text or Markdown project file and notes. It requests JSON from the NVIDIA chat completions API and validates the profile fields before saving a private draft.
+- `ai.js` accepts a PDF resume and optional PDF, plain text or Markdown project file and notes. It requests JSON from the NVIDIA chat completions API and validates suggested additions. Students review editable suggestions before adding them to a private draft. Existing biographical fields are preserved.
 - `views.js` renders the directory and profile pages on the server. Each public profile has a stable URL, canonical metadata and schema.org Person JSON-LD. Search crawlers can follow ordinary links, robots.txt and the XML sitemap. The plain-text llms.txt links to the same consented profiles.
 - `feature.js` is an operator-only command. After verifying programme completion, run `node feature.js <account-email> on` against the app's data volume. Run it with `off` to remove the badge. Featured entries sort first.
 
@@ -40,4 +44,3 @@ Deploy the Dockerfile as a single instance on a container host with a persistent
 Add semantic search to surface related projects when visitors use different wording.
 Add verified programme membership and an operator dashboard for researcher badges.
 Evaluate extraction accuracy on anonymized resumes and add field-level source references.
-

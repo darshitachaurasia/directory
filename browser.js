@@ -26,6 +26,20 @@ share?.addEventListener('click', async () => {
 document.querySelector('[data-generate]')?.addEventListener('submit', event => {
   const button = event.currentTarget.querySelector('button');
   button.disabled = true;
-  button.textContent = 'Generating draft…';
+  button.textContent = 'Finding additions…';
 });
 
+
+
+if (editor) {
+  const initial = new URLSearchParams(new FormData(editor)).toString();
+  const protectEdits = event => {
+    if (new URLSearchParams(new FormData(editor)).toString() === initial) return;
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  window.addEventListener('beforeunload', protectEdits);
+  editor.addEventListener('submit', event => {
+    if (event.submitter?.value !== 'unpublish') window.removeEventListener('beforeunload', protectEdits);
+  });
+}
