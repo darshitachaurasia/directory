@@ -51,6 +51,16 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   await post('/signup', account);
   await post('/logout', {});
   await post('/login', account);
+  const studio = await (await get('/studio', true)).text();
+  assert.doesNotMatch(studio, /type="file"/);
+  for (const [mode, field] of [['add-project','projects'],['import-project','project'],['import-resume','resume']]) {
+    const route = '/studio/' + mode;
+    assert.match(studio + (await (await get('/studio/add-project', true)).text()), new RegExp(route));
+    assert.equal((await get(route)).headers.get('location'), '/login');
+    const html = await (await get(route, true)).text();
+    assert.match(html, new RegExp('name="' + field + '"'));
+    assert.equal((html.match(/type="file"/g) || []).length, mode === 'add-project' ? 0 : 1);
+  }
   const upload = new FormData();
   upload.set('notes', 'Built a fictional water monitoring dashboard.');
   assert.match(await post('/generate', upload), /AI%20generation%20needs/);

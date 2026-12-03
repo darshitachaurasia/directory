@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { clean, publicSnapshot, seeds, additions, appendSelected } from './profiles.js';
 import { generateProfile } from './ai.js';
-import { auth, directory, esc, page, profile, studio, reviewAdditions } from './views.js';
+import { auth, directory, esc, page, profile, studio, sourceForm, reviewAdditions } from './views.js';
 
 const scryptAsync = promisify(scrypt);
 const hash = token => createHash('sha256').update(token).digest('hex');
@@ -105,6 +105,9 @@ async function handle(req, res) {
     if (path === '/studio') return user
       ? send(res, studio(user, clean(JSON.parse(user.draft)), url.searchParams.get('notice')?.slice(0, 300)))
       : redirect(res, '/login');
+    if (['/studio/add-project','/studio/import-project','/studio/import-resume'].includes(path)) {
+      return user ? send(res, sourceForm(path.split('/').pop())) : redirect(res, '/login');
+    }
     if (path === '/preview') {
       if (!user) return redirect(res, '/login');
       const draft = publicSnapshot(JSON.parse(user.draft), user.hide_school);
@@ -250,5 +253,3 @@ const server = createServer((req, res) => handle(req, res).catch(error => {
   else res.end();
 }));
 server.listen(port, process.env.HOST || '0.0.0.0', () => console.log('Listening on ' + origin));
-
-

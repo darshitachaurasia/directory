@@ -75,27 +75,38 @@ export function reviewAdditions(proposed, revision) {
   <div class="actions"><button>Add selected details</button><a href="/studio">Discard suggestions</a></div></form></section></div>`, {privatePage:true,signedIn:true});
 }
 
+export function sourceForm(mode) {
+  const manual = mode === 'add-project';
+  const resume = mode === 'import-resume';
+  const title = resume ? 'Import a résumé' : 'Add a project';
+  const switcher = resume ? '' : `<nav class="source-switch" aria-label="Project entry method">
+    <a href="/studio/add-project" ${manual ? 'aria-current="page"' : ''}>Write description</a>
+    <a href="/studio/import-project" ${manual ? '' : 'aria-current="page"'}>Use AI import</a></nav>`;
+  const form = manual ? `<form action="/add-project" method="post">
+    <label>Project description<textarea required name="projects" maxlength="3000" placeholder="What did you build, and what was your contribution?"></textarea></label>
+    <label>Project link (optional)<input type="url" name="link" placeholder="https://"></label>
+    <button>Save project to draft</button></form>` : `<form action="/generate" method="post" enctype="multipart/form-data" data-generate>
+    <label class="upload-field">${resume ? 'Résumé PDF' : 'Project file'}<input type="file" name="${resume ? 'resume' : 'project'}" accept="${resume ? '.pdf,application/pdf' : '.pdf,.txt,.md'}" ${resume ? 'required' : ''}>
+    <small>${resume ? 'Text-based PDF' : 'PDF, TXT or Markdown'} · Up to 4 MB</small></label>
+    ${resume ? '' : '<label>Or paste project notes or links<textarea name="notes" maxlength="15000"></textarea></label>'}
+    <p>Selected material is sent to NVIDIA for extraction. You choose which details to add to your draft.</p>
+    <button>Review suggestions</button></form>`;
+  return page(title, `<div class="wrap source-page"><a href="/studio">Back to my profile</a>
+    <section class="detail"><h1>${title}</h1>${switcher}${form}</section></div>`, {privatePage:true,signedIn:true});
+}
+
 export function studio(user, draft, notice) {
   const published = user.published ? JSON.stringify(clean(JSON.parse(user.published))) : '';
   const unchanged = published === JSON.stringify(publicSnapshot(draft, user.hide_school));
   return page('My profile', `<div class="wrap narrow studio"><div class="listing"><div><h1>My profile</h1><p>${user.published ? (unchanged ? 'Published · Your public profile is up to date.' : 'Published · You have unpublished changes.') : 'Private draft · Only you can see your profile.'}</p></div>
   <form action="/logout" method="post"><button class="outline">Sign out</button></form></div>
   ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}
+  <nav class="source-actions" aria-label="Add to your profile">
+  <a href="/studio/add-project"><strong>Add a project</strong><span>Describe your work or import a project file.</span></a>
+  <a href="/studio/import-resume"><strong>Import a résumé</strong><span>Review details extracted from a PDF.</span></a></nav>
   <section class="detail"><h2>Directory consent</h2>
   <form action="/consent" method="post" class="consent"><label><input type="checkbox" name="consent" ${user.consent ? 'checked' : ''}> Show my profile in the Buildemics public directory.</label><button class="outline">Update consent</button></form>
   ${user.published ? `<p><a href="/students/${esc(user.slug)}">Open public profile</a></p>` : ''}</section>
-  <section class="detail"><h2>Add to your profile</h2><p>Return here whenever you finish a project or update your résumé.</p>
-  <details><summary>Add project</summary><form action="/add-project" method="post">
-  <label>Project description<textarea name="projects" maxlength="3000" required placeholder="What did you build, and what was your contribution?"></textarea></label>
-  <label>Project link (optional)<input name="link" type="url" placeholder="https://"></label>
-  <button>Add to private draft</button></form></details>
-  <details><summary>Upload résumé or project file</summary>
-  <p>AI suggests additions for you to review. Files and notes are sent to NVIDIA. Remove private contact details before uploading.</p>
-  <form action="/generate" method="post" enctype="multipart/form-data" data-generate>
-  <label>Résumé PDF<input type="file" name="resume" accept=".pdf,application/pdf"></label>
-  <label>Project file (PDF, TXT or MD)<input type="file" name="project" accept=".pdf,.txt,.md"></label>
-  <label>Project notes or links<textarea name="notes" maxlength="15000"></textarea></label>
-  <button>Find suggested additions</button></form></details></section>
   <section class="detail" id="edit"><h2>Edit profile</h2>
   <form action="/profile" method="post" class="editor" data-published="${esc(published)}">
   ${Object.entries(fields).map(([key,max]) => `<label${max >= 1200 ? ' class="full"' : ''}>${labels[key]}${max >= 1200 ? `<textarea name="${key}" maxlength="${max}">${esc(draft[key])}</textarea>` : `<input name="${key}" maxlength="${max}" value="${esc(draft[key])}">`}</label>`).join('')}
@@ -103,5 +114,3 @@ export function studio(user, draft, notice) {
   <div class="actions full"><button name="action" value="save" class="outline">Save draft</button><button class="outline" name="action" value="preview">Preview profile</button><button name="action" value="publish"${unchanged ? ' disabled' : ''}>${user.published ? 'Publish changes' : 'Publish profile'}</button>${user.published ? '<button name="action" value="unpublish" class="outline">Unpublish</button>' : ''}</div>
   </form></section></div>`, {privatePage:true,signedIn:true});
 }
-
-
