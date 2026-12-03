@@ -1,1 +1,1 @@
-{"name":"buildemics-directory","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node --env-file-if-exists=.env server.js","test":"node --test"},"dependencies":{"pdfjs-dist":"^6.5.438"}}
+{"name":"buildemics-directory","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node --env-file-if-exists=.env server.js","test":"node --test tests/ai.test.js tests/directory.test.js"},"dependencies":{"@napi-rs/canvas":"^1.2.1","mongodb":"^6.22.0","pdfjs-dist":"^6.5.438"}}

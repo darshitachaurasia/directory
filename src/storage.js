@@ -14,18 +14,24 @@ function openSqlite() {
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, password TEXT NOT NULL,
       slug TEXT UNIQUE NOT NULL, consent INTEGER DEFAULT 0, featured INTEGER DEFAULT 0,
-      hide_school INTEGER DEFAULT 1, draft TEXT DEFAULT '{}', published TEXT, last_generation INTEGER DEFAULT 0
+      hide_school INTEGER DEFAULT 1, hidden_fields TEXT NOT NULL DEFAULT '[]',
+      draft TEXT DEFAULT '{}', published TEXT, last_generation INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
     );
   `);
+  if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'hidden_fields')) {
+    db.exec("ALTER TABLE users ADD COLUMN hidden_fields TEXT NOT NULL DEFAULT '[]'");
+  }
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args).changes;
   return {
     name: 'SQLite',
     close: () => db.close(),
-    publicProfiles: () => db.prepare('SELECT slug, featured, published FROM users WHERE consent=1 AND published IS NOT NULL').all(),
+    publicProfiles: () => db.prepare(
+      'SELECT slug, featured, published, hidden_fields, hide_school FROM users WHERE consent=1 AND published IS NOT NULL'
+    ).all(),
     findAccount: email => one('SELECT * FROM users WHERE email=?', email),
     createAccount: ({email, salt, password, slug}) => {
       const result = db.prepare('INSERT OR IGNORE INTO users(email,salt,password,slug) VALUES(?,?,?,?)').run(email,salt,password,slug);
@@ -39,11 +45,17 @@ function openSqlite() {
     },
     deleteSession: token => run('DELETE FROM sessions WHERE token=?', token),
     claimGeneration: (id, now, cutoff) => run('UPDATE users SET last_generation=? WHERE id=? AND last_generation<?', now,id,cutoff),
-    saveGeneration: (id, oldDraft, now, draft) => run('UPDATE users SET draft=? WHERE id=? AND draft=? AND last_generation=?', draft,id,oldDraft,now),
+    replaceDraft: (id, oldDraft, draft) => run('UPDATE users SET draft=? WHERE id=? AND draft=?', draft,id,oldDraft),
     setConsent: (id, enabled) => run('UPDATE users SET consent=?, published=CASE WHEN ? THEN published ELSE NULL END WHERE id=?', +enabled,+enabled,id),
     unpublish: id => run('UPDATE users SET published=NULL WHERE id=?', id),
-    saveDraft: (id, draft, hideSchool) => run('UPDATE users SET draft=?, hide_school=? WHERE id=?', draft,hideSchool,id),
-    publish: (id, draft, hideSchool, published) => run('UPDATE users SET draft=?, hide_school=?, published=? WHERE id=? AND consent=1', draft,hideSchool,published,id),
+    saveDraft: (id, draft, hiddenFields, published) => run(
+      'UPDATE users SET draft=?, hide_school=?, hidden_fields=?, published=? WHERE id=?',
+      draft,+hiddenFields.includes('school'),JSON.stringify(hiddenFields),published,id
+    ),
+    publish: (id, draft, hiddenFields, published) => run(
+      'UPDATE users SET draft=?, hide_school=?, hidden_fields=?, published=? WHERE id=? AND consent=1',
+      draft,+hiddenFields.includes('school'),JSON.stringify(hiddenFields),published,id
+    ),
     feature: (email, value) => run('UPDATE users SET featured=? WHERE email=?', value,email)
   };
 }
@@ -86,13 +98,13 @@ export async function openStorage() {
     close: () => client.close(),
     publicProfiles: async () => (await users.find(
       {consent:1, published:{$type:'object'}},
-      {projection:{_id:0, slug:1, featured:1, published:1}}
+      {projection:{_id:0, slug:1, featured:1, published:1, hidden_fields:1, hide_school:1}}
     ).toArray()).map(profile => ({...profile, published:JSON.stringify(profile.published)})),
     findAccount: async email => appUser(await users.findOne({email})),
     createAccount: async account => {
       try {
         const result = await users.insertOne({
-          ...account, consent:0, featured:0, hide_school:1, draft:{}, published:null, last_generation:0
+          ...account, consent:0, featured:0, hide_school:1, hidden_fields:[], draft:{}, published:null, last_generation:0
         });
         return result.insertedId;
       } catch (error) {
@@ -107,12 +119,16 @@ export async function openStorage() {
     createSession: (token, id, expires) => sessions.insertOne({_id:token, user_id:id, expires:new Date(expires)}),
     deleteSession: token => sessions.deleteOne({_id:token}),
     claimGeneration: (id, now, cutoff) => update({_id:id, last_generation:{$lt:cutoff}}, {last_generation:now}),
-    saveGeneration: (id, oldDraft, now, draft) => update({_id:id, draft:JSON.parse(oldDraft), last_generation:now}, {draft:JSON.parse(draft)}),
+    replaceDraft: (id, oldDraft, draft) => update({_id:id, draft:JSON.parse(oldDraft)}, {draft:JSON.parse(draft)}),
     setConsent: (id, enabled) => update({_id:id}, {consent:+enabled, ...(enabled ? {} : {published:null})}),
     unpublish: id => update({_id:id}, {published:null}),
-    saveDraft: (id, draft, hideSchool) => update({_id:id}, {draft:JSON.parse(draft), hide_school:hideSchool}),
-    publish: (id, draft, hideSchool, published) => update({_id:id, consent:1}, {
-      draft:JSON.parse(draft), hide_school:hideSchool, published:JSON.parse(published)
+    saveDraft: (id, draft, hiddenFields, published) => update({_id:id}, {
+      draft:JSON.parse(draft), hide_school:+hiddenFields.includes('school'),
+      hidden_fields:hiddenFields, published:published ? JSON.parse(published) : null
+    }),
+    publish: (id, draft, hiddenFields, published) => update({_id:id, consent:1}, {
+      draft:JSON.parse(draft), hide_school:+hiddenFields.includes('school'),
+      hidden_fields:hiddenFields, published:JSON.parse(published)
     }),
     feature: (email, value) => update({email}, {featured:value})
   };

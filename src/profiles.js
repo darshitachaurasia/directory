@@ -3,6 +3,49 @@ export const fields = {
   skills: 250, research: 2200, projects: 3000, links: 1200
 };
 
+export const publicFields = ['school','grade','headline','subject','skills','research','projects','links'];
+
+export function normalizeHiddenFields(value) {
+  const values = Array.isArray(value) ? value : value === true ? ['school'] :
+    typeof value === 'string' ? JSON.parse(value || '[]') : [];
+  if (!Array.isArray(values)) throw new TypeError('Hidden profile fields must be an array.');
+  return publicFields.filter(field => values.includes(field));
+}
+
+export function hiddenFieldsFor(user) {
+  const hidden = normalizeHiddenFields(user?.hidden_fields);
+  if (user?.hide_school && !hidden.includes('school')) hidden.push('school');
+  return normalizeHiddenFields(hidden);
+}
+
+function deduplicateFacts(draft) {
+  const skills = new Map();
+  draft.skills.split(',').map(skill => skill.trim()).filter(Boolean).forEach(skill => {
+    const key = skill.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    if (!skills.has(key)) skills.set(key, skill);
+  });
+  draft.skills = [...skills.values()].join(', ');
+
+  const seen = new Set();
+  const normalize = value => String(value || '').replace(/\b(?:(?:19|20)\d{2}\s*[-–—]\s*(?:(?:19|20)\d{2}|\d{2})|[A-Z][A-Z0-9]{1,7})\b/g, fact => {
+    const normalized = fact.toLowerCase().replace(/[–—]/g, '-').replace(/\s+/g, '');
+    if (seen.has(normalized)) return '';
+    seen.add(normalized);
+    return fact;
+  }).replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])\s*[,;:]+/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ').replace(/^[,.;:]\s*|[,;:]\s*$/g, '')
+    .trim().replace(/^(?:and|or)\b\s*|\s*\b(?:and|or)$/gi, '').trim();
+  for (const key of ['name','school','grade','subject','headline','skills','research','projects']) {
+    draft[key] = normalize(draft[key]);
+  }
+  for (const project of draft.portfolio) {
+    project.title = normalize(project.title);
+    project.description = normalize(project.description);
+  }
+  draft.portfolio = draft.portfolio.filter(project => project.title || project.description || project.urls);
+  return draft;
+}
+
 export function clean(data) {
   const result = Object.fromEntries(Object.entries(fields).map(([key, max]) => [
     key, typeof data?.[key] === 'string' ? data[key].trim().slice(0, max) : ''
@@ -16,11 +59,40 @@ export function clean(data) {
     description: String(project.description || '').trim().slice(0, 15000),
     urls: validUrls(project.urls || '')
   })).filter(p => p.title || p.description || p.urls);
-  return result;
+  return deduplicateFacts(result);
 }
 
-export function publicSnapshot(draft, hideSchool) {
-  return {...clean(draft), ...(hideSchool ? {school: ''} : {})};
+export function publicSnapshot(draft, hiddenFields = []) {
+  const snapshot = clean(draft);
+  for (const field of normalizeHiddenFields(hiddenFields)) {
+    snapshot[field] = '';
+    if (field === 'projects') snapshot.portfolio = [];
+  }
+  return snapshot;
+}
+
+const normalizeSearch = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export function searchProfiles(profiles, query) {
+  const phrase = normalizeSearch(query);
+  const terms = phrase.split(/\s+/).filter(Boolean);
+  if (!terms.length) return profiles;
+  return profiles.map(profile => {
+    const fields = [
+      [profile.name, 8], [profile.subject, 6], [profile.headline, 5], [profile.skills, 4],
+      [profile.research, 3], [profile.projects, 3], [profile.school, 1], [profile.grade, 1], [profile.links, 1],
+      ...(profile.portfolio || []).flatMap(project => [[project.title, 5], [project.description, 3], [project.urls, 1]])
+    ].map(([value, weight]) => ({text:normalizeSearch(value), weight}));
+    if (!terms.every(term => fields.some(field => field.text.includes(term)))) return null;
+    const score = terms.reduce((total, term) => total + Math.max(...fields
+      .filter(field => field.text.includes(term)).map(field => field.weight)), 0);
+    const phraseBonus = fields.filter(field => field.text.includes(phrase))
+      .reduce((best, field) => Math.max(best, field.weight * 2), 0);
+    return {profile, score:score + phraseBonus};
+  }).filter(Boolean).sort((a, b) => b.score - a.score ||
+    Number(Boolean(b.profile.featured)) - Number(Boolean(a.profile.featured)) ||
+    a.profile.name.localeCompare(b.profile.name, 'en', {numeric:true})).map(result => result.profile);
 }
 
 // Existing biographical fields stay under the student's control.
@@ -85,9 +157,20 @@ export function validUrls(value) {
 
 export function editorDraft(form) {
   const descriptions = form.getAll('projectDescription');
+  const titles = form.getAll('projectTitle');
   const links = form.getAll('projectUrls');
-  const portfolio = form.getAll('projectTitle').map((title, i) => ({
-    title, description: descriptions[i], urls: links[i]
-  }));
+  const portfolio = descriptions.map((details, i) => {
+    const text = String(details || '');
+    const detectedLinks = [...text.matchAll(/https?:\/\/[^\s<>"'`()]+/gi)]
+      .map(([url]) => url.replace(/[.,!?;:]+$/, ''));
+    let description = text.replace(/https?:\/\/[^\s<>"'`()]+/gi, '').trim();
+    let title = String(titles[i] || '').trim();
+    if (!title) {
+      const firstLine = description.split(/\r?\n/, 1)[0].trim();
+      title = firstLine.replace(/^#{1,6}\s*/, '').replace(/^title:\s*/i, '').slice(0, 140);
+      if (firstLine) description = description.slice(description.indexOf(firstLine) + firstLine.length).trim();
+    }
+    return {title, description, urls:validUrls([links[i] || '', ...detectedLinks].join('\n'))};
+  }).filter(project => project.title || project.description || project.urls);
   return clean({...Object.fromEntries(form), portfolio});
 }

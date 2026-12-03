@@ -1,14 +1,97 @@
-import { publicSnapshot, editorDraft, validUrls } from './profiles.js';
+import { publicSnapshot, editorDraft } from './profiles.js';
 
 const editor = document.querySelector('.editor[data-published]');
+const consent = document.querySelector('[data-consent]');
+const password = document.querySelector('[data-password]');
+const passwordToggle = document.querySelector('[data-password-toggle]');
+const resumeImport = document.querySelector('#resume');
+const errorToast = document.querySelector('[data-error-toast]');
+
+function showError(message) {
+  const toast = document.createElement('div');
+  toast.className = 'error-toast';
+  const icon = document.createElement('span');
+  icon.className = 'error-toast-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = '!';
+  const text = document.createElement('p');
+  text.setAttribute('role', 'alert');
+  text.textContent = message;
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'error-toast-dismiss';
+  dismiss.setAttribute('aria-label', 'Dismiss error');
+  dismiss.textContent = '×';
+  dismiss.addEventListener('click', () => toast.remove());
+  toast.append(icon,text,dismiss);
+  errorToast.replaceChildren(toast);
+}
+
+function showInlineError(element, message) {
+  element.textContent = message;
+  element.classList.add('inline-error');
+  element.setAttribute('role', 'note');
+  showError(message);
+}
+
+function clearInlineError(element) {
+  element.classList.remove('inline-error');
+  element.setAttribute('role', 'status');
+}
+
+if (resumeImport && window.location.hash === '#resume') resumeImport.open = true;
+
+passwordToggle?.addEventListener('click', () => {
+  const showing = password.type === 'password';
+  password.type = showing ? 'text' : 'password';
+  passwordToggle.setAttribute('aria-pressed', String(showing));
+  passwordToggle.setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
+  passwordToggle.querySelector('[data-eye]').hidden = showing;
+  passwordToggle.querySelector('[data-eye-off]').hidden = !showing;
+  password.focus();
+});
+
+consent?.addEventListener('change', async event => {
+  const checkbox = event.target;
+  const enabled = checkbox.checked;
+  const status = document.querySelector('[data-consent-status]');
+  const data = new URLSearchParams(new FormData(consent));
+  checkbox.disabled = true;
+  clearInlineError(status);
+  status.textContent = 'Saving consent…';
+  try {
+    const response = await fetch(consent.action, {
+      method:'POST', body:data, headers:{Accept:'application/json'}, redirect:'error',
+      signal:AbortSignal.timeout(15000)
+    });
+    if (!response.ok || (await response.json()).enabled !== enabled) throw new Error();
+    status.textContent = enabled ? 'Consent saved. Publish when your profile is ready.' : 'Consent withdrawn. Your profile is private.';
+    if (!enabled) {
+      editor.dataset.published = '';
+      const publish = editor.querySelector('[value=publish]');
+      publish.disabled = false;
+      publish.textContent = 'Publish profile';
+      editor.querySelector('[value=unpublish]')?.remove();
+      document.querySelector('[data-public-link]')?.remove();
+      document.querySelector('[data-profile-status]').textContent = 'Private draft · Only you can see your profile.';
+    }
+  } catch {
+    checkbox.checked = !enabled;
+    showInlineError(status, 'Could not confirm the change. Try again or refresh to check the saved setting.');
+  } finally {
+    checkbox.disabled = false;
+  }
+});
+
 if (editor?.dataset.published) {
   const publish = editor.querySelector('button[value="publish"]');
   const updatePublish = () => {
     const form = new FormData(editor);
-    const snapshot = publicSnapshot(editorDraft(form), form.has('hideSchool'));
+    const snapshot = publicSnapshot(editorDraft(form), form.getAll('hideField'));
     publish.disabled = JSON.stringify(snapshot) === editor.dataset.published;
   };
   editor.addEventListener('input', updatePublish);
+  editor.addEventListener('change', updatePublish);
   window.addEventListener('pageshow', updatePublish);
   updatePublish();
 }
@@ -43,10 +126,9 @@ if (editor) {
   const resume = document.querySelector('[data-resume]');
   const changed = () => editor.dispatchEvent(new Event('input', {bubbles:true}));
 
-  function addProject(description = '', urls = '') {
+  function addProject(description = '') {
     const row = document.querySelector('#project-template').content.firstElementChild.cloneNode(true);
     row.querySelector('[name=projectDescription]').value = description;
-    row.querySelector('[name=projectUrls]').value = urls;
     projects.append(row);
     changed();
     return row;
@@ -60,8 +142,12 @@ if (editor) {
     return result;
   }
 
-  editor.querySelector('[data-add]').onclick = () => addProject().querySelector('input').focus();
+  editor.querySelector('[data-add]').onclick = () => addProject().querySelector('textarea').focus();
   projects.addEventListener('click', event => {
+    if (event.target.matches('[data-import]')) {
+      event.target.closest('[data-project]').querySelector('[data-project-file]').click();
+      return;
+    }
     if (!event.target.matches('[data-remove]')) return;
     event.target.closest('[data-project]').remove();
     changed();
@@ -70,13 +156,8 @@ if (editor) {
   projects.addEventListener('input', event => {
     const row = event.target.closest('[data-project]');
     if (!row) return;
-    row.querySelector('summary').textContent = row.querySelector('[name=projectTitle]').value.trim()
-      || row.querySelector('[name=projectDescription]').value.trim().split('\n')[0].slice(0,75)
-      || row.querySelector('[name=projectUrls]').value.trim().split('\n')[0] || 'New project';
-    if (event.target.name === 'projectUrls') {
-      const invalid = event.target.value.trim().split(/\s+/).some(link => link && !validUrls(link));
-      event.target.setCustomValidity(invalid ? 'Enter complete http or https URLs separated by spaces or new lines.' : '');
-    }
+    row.querySelector('summary').textContent = row.querySelector('[name=projectDescription]').value.trim().split('\n')[0]
+      .replace(/^#{1,6}\s*/, '').replace(/^title:\s*/i, '').slice(0,75) || 'New project';
   });
   projects.addEventListener('change', async event => {
     if (!event.target.matches('[data-project-file]')) return;
@@ -87,24 +168,25 @@ if (editor) {
     const description = row.querySelector('[name=projectDescription]');
     input.disabled = true;
     try {
-      let text;
-      if (/\.pdf$/i.test(file.name)) {
-        feedback.textContent = 'Reading project PDF…';
-        const data = new FormData();
-        data.set('project', file);
-        const result = await extract(data);
-        text = result.projects || result.research || result.headline;
-      } else {
-        if (!/\.(txt|md)$/i.test(file.name) || file.size > 60000) throw new Error('Choose a Markdown or text file of up to 15,000 characters, or a PDF.');
-        text = (await file.text()).trim();
-      }
+      if (!/\.pdf$/i.test(file.name) && !/\.(txt|md)$/i.test(file.name))
+        throw new Error('Choose a Markdown, text, or PDF project file.');
+      if (!/\.pdf$/i.test(file.name) && file.size > 60000)
+        throw new Error('Project text files must be 15,000 characters or fewer.');
+      if (!/\.pdf$/i.test(file.name) && (await file.text()).length > 15000)
+        throw new Error('Project text files must be 15,000 characters or fewer.');
+      clearInlineError(feedback);
+      feedback.textContent = 'Processing project file…';
+      const data = new FormData();
+      data.set('project', file);
+      const result = await extract(data);
+      const text = [result.projects || result.research || result.headline, result.links].filter(Boolean).join('\n\n');
       if (!text) throw new Error('No project text found. Paste a description or add a link.');
       const combined = [description.value.trim(),text].filter(Boolean).join('\n\n');
       if (combined.length > description.maxLength) throw new Error('This text exceeds 15,000 characters. Paste the relevant README sections.');
       description.value = combined;
       description.dispatchEvent(new Event('input', {bubbles:true}));
-      feedback.textContent = 'Project text added. Edit it before saving.';
-    } catch (error) { feedback.textContent = error.message; }
+      feedback.textContent = 'Project details processed. Review them before saving.';
+    } catch (error) { showInlineError(feedback, error.message); }
     finally { input.disabled = false; input.value = ''; }
   });
 
@@ -112,6 +194,7 @@ if (editor) {
     event.preventDefault();
     const button = resume.querySelector('button');
     button.disabled = true;
+    clearInlineError(review);
     review.textContent = 'Reading résumé…';
     try {
       const result = await extract(new FormData(resume));
@@ -146,10 +229,11 @@ if (editor) {
           else if (field) field.value = suggested.value;
         }
         changed();
+        clearInlineError(review);
         review.textContent = 'Details applied. Edit them below and save your draft.';
       };
       review.append(apply);
-    } catch (error) { review.textContent = error.message; }
+    } catch (error) { showInlineError(review, error.message); }
     finally { button.disabled = false; }
   });
 
@@ -167,10 +251,24 @@ if (editor) {
       content.querySelector('a[href="/studio#edit"]')?.remove();
       const close = document.createElement('button');
       close.type = 'button';
+      close.className = 'outline';
       close.textContent = 'Close preview';
-      close.onclick = () => { preview.replaceChildren(); editor.querySelector('[value=preview]').focus(); };
+      close.onclick = () => preview.close();
       preview.replaceChildren(close,content);
+      preview.showModal();
       close.focus();
-    } catch (error) { feedback.textContent = error.message; }
+    } catch (error) { showInlineError(feedback, error.message); }
+  });
+
+  const preview = document.querySelector('[data-preview]');
+  preview.addEventListener('click', event => {
+    if (event.target !== preview) return;
+    const bounds = preview.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) preview.close();
+  });
+  preview.addEventListener('close', () => {
+    preview.replaceChildren();
+    editor.querySelector('[value=preview]').focus();
   });
 }
