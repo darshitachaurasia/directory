@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp, rm} from 'node:fs/promises';
-import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:net';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {test} from 'node:test';
 import {clean, additions, appendSelected, editorDraft, hiddenFieldsFor, publicSnapshot, searchProfiles, seeds} from '../src/profiles.js';
 
@@ -25,6 +21,7 @@ test('public visibility hides selected profile fields but keeps identity', () =>
   assert.equal(snapshot.links, '');
   assert.deepEqual(snapshot.portfolio, []);
   assert.deepEqual(hiddenFieldsFor({hide_school:1,hidden_fields:'[]'}), ['school']);
+  assert.deepEqual(hiddenFieldsFor({visibility:{school:false,grade:false}}), ['school','grade']);
 });
 
 test('signup, private draft, publish, index and withdraw consent', async t => {
@@ -33,21 +30,8 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const origin = 'http://127.0.0.1:' + port;
-  const data = await mkdtemp(join(tmpdir(), 'student-directory-'));
-  const legacyDatabase = new DatabaseSync(join(data, 'directory.sqlite'));
-  legacyDatabase.exec(`
-    CREATE TABLE users (
-      id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, password TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL, consent INTEGER DEFAULT 0, featured INTEGER DEFAULT 0,
-      hide_school INTEGER DEFAULT 1, draft TEXT DEFAULT '{}', published TEXT, last_generation INTEGER DEFAULT 0
-    );
-    CREATE TABLE sessions (
-      token TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
-    );
-  `);
-  legacyDatabase.close();
   const child = spawn(process.execPath, ['server.js'], {
-    env: {...process.env, NODE_ENV:'test', NVIDIA_API_KEY:'', MONGODB_URI:'', PORT:String(port), PUBLIC_ORIGIN:origin, DATA_DIR:data}
+    env: {...process.env, NODE_ENV:'test', NVIDIA_API_KEY:'', MONGODB_URI:'', PORT:String(port), PUBLIC_ORIGIN:origin}
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -55,7 +39,6 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
       child.kill();
       await exited;
     }
-    await rm(data, {recursive:true, force:true});
   });
   await Promise.race([
     once(child.stdout, 'data'),
@@ -92,14 +75,18 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   await post('/signup', account);
   await post('/logout', {});
   await post('/login', account);
-  const legacyDraft = clean({name:'Existing Student', subject:'ECE'});
-  legacyDraft.skills = 'ECE, Python, ECE';
-  legacyDraft.headline = 'ECE student graduating 2023-2027';
-  legacyDraft.research = 'Program timeline runs 2023–2027.';
-  legacyDraft.portfolio = [{title:'ECE', description:'2023-2027 and 2023–2027', urls:''}];
-  const database = new DatabaseSync(join(data, 'directory.sqlite'));
-  database.prepare('UPDATE users SET draft=? WHERE email=?').run(JSON.stringify(legacyDraft), account.email);
-  database.close();
+  await post('/profile', {
+    name:'Existing Student',
+    subject:'ECE',
+    skills:'ECE, Python, ECE',
+    headline:'ECE student graduating 2023-2027',
+    research:'Program timeline runs 2023–2027.',
+    projectTitle:'ECE',
+    projectDescription:'2023-2027 and 2023–2027',
+    privacyVersion:'1',
+    hideField:'school',
+    action:'save'
+  });
   const studio = await (await get('/studio', true)).text();
   assert.match(studio, /<dialog class="preview-dialog" data-preview/);
   assert.match(studio, /name="privacyVersion" value="1"/);
@@ -114,12 +101,7 @@ test('signup, private draft, publish, index and withdraw consent', async t => {
   assert.match(studio, /name="skills"[^>]*value="Python"/);
   assert.match(studio, /name="headline"[^>]*value="student graduating 2023-2027"/);
   assert.match(studio, /name="research"[^>]*>Program timeline runs\.<\/textarea>/);
-  const migratedDatabase = new DatabaseSync(join(data, 'directory.sqlite'));
-  const migratedDraft = JSON.parse(migratedDatabase.prepare('SELECT draft FROM users WHERE email=?').get(account.email).draft);
-  migratedDatabase.close();
-  assert.equal(migratedDraft.skills, 'Python');
-  assert.equal(migratedDraft.research, 'Program timeline runs.');
-  assert.deepEqual(migratedDraft.portfolio, []);
+  assert.doesNotMatch(studio, /projectTitle|2023–2027/);
   assert.ok(studio.indexOf('id="resume"') < studio.indexOf('id="projects"'));
   assert.match(studio, /id="resume" open/);
   assert.match(studio, /data-project-file/);

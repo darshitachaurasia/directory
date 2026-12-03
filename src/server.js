@@ -1,9 +1,8 @@
-import { createServer } from 'node:http';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { openStorage } from './storage.js';
-import { clean, publicSnapshot, hiddenFieldsFor, normalizeHiddenFields, seeds, editorDraft, validUrls, additions, appendSelected, searchProfiles } from './profiles.js';
+import { clean, publicSnapshot, hiddenFieldsFor, normalizeHiddenFields, editorDraft, validUrls, additions, appendSelected, searchProfiles } from './profiles.js';
 import { generateProfile } from './ai.js';
 import { createProfileOgImage } from './og-image.js';
 import { auth, directory, esc, page, profile, studio, reviewAdditions } from './views.js';
@@ -42,11 +41,11 @@ function redirect(res, location) {
 }
 
 async function publicProfiles() {
-  return [...seeds, ...(await storage.publicProfiles())
+  return (await storage.publicProfiles())
     .map(row => ({
       ...publicSnapshot(clean(JSON.parse(row.published)), hiddenFieldsFor(row)),
-      slug:row.slug, featured:Boolean(row.featured)
-    }))]
+      slug:row.slug, featured:Boolean(row.featured), sample:Boolean(row.sample)
+    }))
     .sort((a, b) => Number(b.featured) - Number(a.featured) || a.name.localeCompare(b.name));
 }
 
@@ -278,9 +277,12 @@ async function handle(req, res) {
   return send(res, 'Page unavailable', 'text/plain', 404);
 }
 
-const server = createServer((req, res) => handle(req, res).catch(error => {
-  console.error(error);
-  if (!res.headersSent) send(res, 'Unable to complete the request.', 'text/plain', 500);
-  else res.end();
-}));
-server.listen(port, process.env.HOST || '0.0.0.0', () => console.log('Listening on ' + origin + ' using ' + storage.name));
+export function handler(req, res) {
+  return handle(req, res).catch(error => {
+    console.error(error);
+    if (!res.headersSent) send(res, 'Unable to complete the request.', 'text/plain', 500);
+    else res.end();
+  });
+}
+
+export default handler;

@@ -3,11 +3,11 @@
 **Live Demo:** `<your-deployed-url>`  
 *(Open signup is enabled — create any account immediately to test the full flow, or browse the 9 seeded student profiles without logging in.)*
 
-A server-rendered Node.js public directory with SQLite persistence, open signup, AI-generated editable profiles, per-field privacy controls, and explicit publication consent.
+A server-rendered Node.js public directory with MongoDB Atlas persistence, open signup, AI-generated editable profiles, per-field privacy controls, and explicit publication consent.
 
 ## Key Features & Assignment Alignment
 
-- **Consent-First Privacy & Draft Isolation:** Profiles start private. Private drafts and published snapshots are stored separately in SQLite; withdrawing consent immediately clears the public snapshot and removes the profile from search, `/sitemap.xml`, and `/llms.txt`.
+- **Consent-First Privacy & Draft Isolation:** Profiles start private. Private drafts and published snapshots are stored separately in MongoDB; withdrawing consent immediately clears the public snapshot and removes the profile from search, `/sitemap.xml`, and `/llms.txt`.
 - **Per-Field Visibility Controls:** Students can toggle public visibility for individual fields (such as school or links). Display name remains visible and account email is never exposed publicly.
 - **AI Profile & Project Extraction (`src/ai.js`):** Extracts text locally from text-based PDFs and combines it with Markdown/text project files and notes to generate structured JSON profiles via NVIDIA's chat completions API. Deduplicates repeated acronyms/date ranges, preserves existing bio fields, and discards raw uploads after processing.
 - **Featured Researchers (`scripts/feature.js`):** CLI admin utility (`node feature.js <email> on|off`) to toggle the **Buildemics Researcher** badge and prioritize programme alumni at the top of directory results.
@@ -25,7 +25,8 @@ Beyond the baseline requirements, the directory is structured so both traditiona
 
 ## Architecture
 
-- **`src/server.js`** — HTTP routing, `scrypt` password hashing, opaque session cookies, draft vs. published snapshot isolation, and SQLite persistence.
+- **`src/server.js`** — HTTP routing, `scrypt` password hashing, opaque session cookies, and Vercel-compatible request handling.
+- **`src/storage.js`** — MongoDB Atlas persistence, cached serverless connections, indexes, seed profiles, and an in-memory test store.
 - **`src/ai.js`** — Local PDF text extraction, NVIDIA Chat Completions integration (`nvidia/nemotron-3.5-bolt-e4b` default), JSON schema validation, and profile normalization.
 - **`src/views.js`** — Server-side HTML rendering, search ranking, JSON-LD injection, `/sitemap.xml`, and `/llms.txt`.
 - **`src/og-image.js`** — Dynamic PNG Open Graph preview generator per public profile.
@@ -37,14 +38,18 @@ Beyond the baseline requirements, the directory is structured so both traditiona
 - `public/` — Browser JavaScript and stylesheet served to visitors.
 - `tests/` — AI and HTTP integration tests.
 - `scripts/` — Operator and database migration utilities.
-- `data/` — Local SQLite database; ignored by Git and kept outside the container image.
+- `vercel.json` — Routes all paths to the server-rendered Node.js handler.
 - Root `server.js`, `feature.js`, and `migrate-mongo.js` remain thin launchers for existing commands.
 
 ## Run & Verify Locally
 
 Requires **Node.js 24+**.
 
+Set `MONGODB_URI` to your MongoDB Atlas connection string. `MONGODB_DB_NAME` is optional and defaults to `buildemics_directory`. Production deployments also need `PUBLIC_ORIGIN` set to the public HTTPS URL; AI profile extraction uses `NVIDIA_API_KEY`. Tests use an in-memory store when `MONGODB_URI` is unset.
+
 ```sh
 npm ci
 npm test
 npm start
+```
+

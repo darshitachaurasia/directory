@@ -14,6 +14,11 @@ export function normalizeHiddenFields(value) {
 
 export function hiddenFieldsFor(user) {
   const hidden = normalizeHiddenFields(user?.hidden_fields);
+  if (user?.visibility && typeof user.visibility === 'object' && !Array.isArray(user.visibility)) {
+    for (const field of publicFields) {
+      if (user.visibility[field] === false && !hidden.includes(field)) hidden.push(field);
+    }
+  }
   if (user?.hide_school && !hidden.includes('school')) hidden.push('school');
   return normalizeHiddenFields(hidden);
 }

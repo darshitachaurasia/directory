@@ -1,5 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
-import { resolve } from 'node:path';
+import { MongoClient } from 'mongodb';
 
 const [email, status] = process.argv.slice(2);
 if (!email || !['on', 'off'].includes(status)) {
@@ -7,16 +6,28 @@ if (!email || !['on', 'off'].includes(status)) {
   process.exit(2);
 }
 
-const db = new DatabaseSync(resolve(process.env.DATA_DIR || 'data', 'directory.sqlite'));
-const result = db.prepare('UPDATE users SET featured = ? WHERE email = ?').run(
-  Number(status === 'on'), email.trim().toLowerCase()
-);
-db.close();
-
-if (!result.changes) {
-  console.error('Account not found.');
+const uri = process.env.MONGODB_URI;
+if (!uri) {
+  console.error('Set MONGODB_URI to connect to MongoDB.');
   process.exitCode = 1;
 } else {
-  console.log('Buildemics Researcher badge ' + (status === 'on' ? 'enabled.' : 'disabled.'));
+  const client = new MongoClient(uri);
+  try {
+    await client.connect();
+    const result = await client.db(process.env.MONGODB_DB_NAME || 'buildemics_directory')
+      .collection('users')
+      .updateOne({email:email.trim().toLowerCase()}, {$set:{featured:status === 'on'}});
+    if (!result.matchedCount) {
+      console.error('Account not found.');
+      process.exitCode = 1;
+    } else {
+      console.log('Buildemics Researcher badge ' + (status === 'on' ? 'enabled.' : 'disabled.'));
+    }
+  } catch (error) {
+    console.error('MongoDB feature update failed:', error.message);
+    process.exitCode = 1;
+  } finally {
+    await client.close();
+  }
 }
 
