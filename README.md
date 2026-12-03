@@ -45,11 +45,16 @@ Beyond the baseline requirements, the directory is structured so both traditiona
 
 Requires **Node.js 24+**.
 
-Set `MONGODB_URI` to your MongoDB Atlas connection string. `MONGODB_DB_NAME` is optional and defaults to `buildemics_directory`. Production deployments also need `PUBLIC_ORIGIN` set to the public HTTPS URL; AI profile extraction uses `NVIDIA_API_KEY`. Tests use an in-memory store when `MONGODB_URI` is unset.
+Set `MONGODB_URI` to your MongoDB Atlas connection string. `MONGODB_DB_NAME` is optional and defaults to `buildemics_directory`. On Vercel, the public origin is derived from its deployment URL; set `PUBLIC_ORIGIN` to your HTTPS custom domain when using one. Other production hosts need `PUBLIC_ORIGIN`; AI profile extraction uses `NVIDIA_API_KEY`. Tests use an in-memory store when `MONGODB_URI` is unset.
 
 ```sh
 npm ci
 npm test
 npm start
+```
+
+For Vercel, import the repository, keep the included `vercel.json` routing, and configure `MONGODB_URI`, `MONGODB_DB_NAME` (optional), and `NVIDIA_API_KEY` in the project’s Environment Variables settings. Add `PUBLIC_ORIGIN` there for a custom domain. Do not commit `.env` or paste secret values into source files.
+
+To move an existing local SQLite database into Atlas, set `SQLITE_SOURCE` to its path (default `data/directory.sqlite`) and run `node migrate-mongo.js` with `MONGODB_URI` set. Active sessions are imported with accounts and the source database is left untouched.
 ```
 

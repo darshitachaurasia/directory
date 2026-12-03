@@ -12,7 +12,13 @@ const hash = token => createHash('sha256').update(token).digest('hex');
 const random = (length = 32) => randomBytes(length).toString('hex');
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.PORT || 3000);
-const origin = new URL(process.env.PUBLIC_ORIGIN || 'http://localhost:' + port).origin;
+const vercelHost = process.env.VERCEL_ENV === 'production'
+  ? process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
+  : process.env.VERCEL_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL;
+const vercelOrigin = vercelHost
+  ? new URL(vercelHost.startsWith('http') ? vercelHost : 'https://' + vercelHost).origin
+  : 'http://localhost:' + port;
+const origin = new URL(process.env.PUBLIC_ORIGIN || vercelOrigin).origin;
 if (production && !origin.startsWith('https://')) throw new Error('Set PUBLIC_ORIGIN to the public HTTPS origin.');
 const storage = await openStorage();
 const assets = {
@@ -165,7 +171,7 @@ async function handle(req, res) {
     const signup = path === '/signup';
     const now = Date.now();
     for (const [ip, limit] of attempts) if (limit.until <= now) attempts.delete(ip);
-    const ip = req.socket.remoteAddress;
+    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
     const limit = attempts.get(ip) || {until:now + 60000, count:0};
     if (++limit.count > 20) return send(res, auth(signup, 'Too many attempts. Try again in a minute.'), 'text/html', 429);
     attempts.set(ip, limit);
