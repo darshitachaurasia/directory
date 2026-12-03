@@ -51,12 +51,31 @@ export async function generateProfile(form) {
   if (choice?.finish_reason !== 'stop' || !choice.message?.content) {
     throw new Error('AI did not return a complete profile. Try a shorter source or edit manually.');
   }
-  const draft = JSON.parse(choice.message.content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1'));
-  if (!draft || Object.keys(fields).some(key => typeof draft[key] !== 'string') ||
-      Object.keys(draft).length !== Object.keys(fields).length ||
-      !Object.values(draft).some(value => value.trim())) {
-    throw new Error('AI did not return a valid profile. Try again or edit manually.');
+  let payload;
+  try {
+    payload = JSON.parse(choice.message.content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1'));
+  } catch {
+    throw new Error('The AI response could not be read. Please try again.');
   }
-  return clean(draft);
+  const profile = payload?.profile ?? payload;
+  const values = {};
+  for (const key of Object.keys(fields)) {
+    const value = profile?.[key];
+    if (typeof value === 'string') values[key] = value;
+    else if (key === 'grade' && Number.isInteger(value)) values.grade = String(value);
+    else if (Array.isArray(value) && ['skills', 'projects', 'research', 'links'].includes(key)) {
+      const entries = value.map(item => {
+        if (typeof item === 'string') return item;
+        if (key === 'projects') return [item?.title ?? item?.name, item?.description, item?.url]
+          .filter(part => typeof part === 'string').join('\n');
+        return '';
+      });
+      values[key] = entries.filter(Boolean).join(key === 'skills' ? ', ' : '\n');
+    }
+  }
+  const draft = clean(values);
+  if (!Object.keys(fields).some(key => draft[key])) {
+    throw new Error('No usable profile details were found in the AI response.');
+  }
+  return draft;
 }
-

@@ -76,3 +76,27 @@ test('README project files are sent for structured processing', async () => {
   }
 });
 
+
+test('accepts partial structured résumé details and discards unrelated fields', async t => {
+  const previousKey = process.env.NVIDIA_API_KEY;
+  process.env.NVIDIA_API_KEY = 'test-key';
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.NVIDIA_API_KEY;
+    else process.env.NVIDIA_API_KEY = previousKey;
+  });
+  let profile = {name:'Test Student', skills:['Python','GIS'], school:null,
+    projects:[{title:'River maps', description:'Mapped local waterways.'}], email:'private@example.org'};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({choices:[
+    {finish_reason:'stop', message:{content:JSON.stringify({profile})}}
+  ]}));
+  const form = new FormData();
+  form.set('resume', new File([fixture], 'resume.pdf', {type:'application/pdf'}));
+  const draft = await generateProfile(form);
+  assert.equal(draft.name, 'Test Student');
+  assert.equal(draft.skills, 'Python, GIS');
+  assert.match(draft.projects, /Mapped local waterways/);
+  assert.equal(draft.school, '');
+  assert.equal(draft.email, undefined);
+  profile = {email:'private@example.org'};
+  await assert.rejects(generateProfile(form), /No usable profile details/);
+});
